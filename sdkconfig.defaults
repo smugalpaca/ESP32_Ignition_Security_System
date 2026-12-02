@@ -1,0 +1,3 @@
+# 4 MB flash, bigger app partition (LVGL + PSA crypto won't fit the default 1 MB)
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
