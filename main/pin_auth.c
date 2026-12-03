@@ -24,6 +24,59 @@ static void hash_pin(const uint8_t *salt, const char *pin, uint8_t *out)
     memcpy(buf + SALT_LEN, pin, pin_len);
 
     psa_hash_compute(PSA_ALG_SHA_256, buf, SALT_LEN + pin_len, out, HASH_LEN, &out_len);
+    memset(buf, 0, sizeof(buf));
+}
+
+// ===== Fail counter (in NVS, so cycling the key doesn't reset it) =====
+static uint8_t fails_get(void)
+{
+    nvs_handle_t h;
+    uint8_t fails = 0;
+
+    if (nvs_open(PIN_NS, NVS_READONLY, &h) == ESP_OK)
+    {
+        nvs_get_u8(h, "fails", &fails);
+        nvs_close(h);
+    }
+
+    return fails;
+}
+
+static void fails_put(uint8_t fails)
+{
+    nvs_handle_t h;
+
+    if (nvs_open(PIN_NS, NVS_READWRITE, &h) == ESP_OK)
+    {
+        nvs_set_u8(h, "fails", fails);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+void auth_add_fail(void)
+{
+    uint8_t fails = fails_get();
+
+    if (fails < 255)
+    {
+        fails_put(fails + 1);
+    }
+}
+
+void auth_clear_fails(void)
+{
+    fails_put(0);
+}
+
+// Locked out: every attempt (PIN or code) waits 30 s first
+void auth_wait_if_locked(void)
+{
+    if (fails_get() >= MAX_TRIES)
+    {
+        ui_status("Locked out - wait 30 s");
+        vTaskDelay(pdMS_TO_TICKS(30000));
+    }
 }
 
 // ===== Set PIN =====
@@ -43,6 +96,7 @@ void pin_set(const char *pin)
 
     nvs_set_blob(h, "salt", salt, SALT_LEN);
     nvs_set_blob(h, "hash", hash, HASH_LEN);
+    nvs_set_u8(h, "len", (uint8_t)strnlen(pin, PIN_MAX));
     nvs_set_u8(h, "fails", 0);
     nvs_commit(h);
     nvs_close(h);
@@ -64,35 +118,45 @@ bool pin_exists(void)
     return found;
 }
 
-// ===== Check PIN (fail count lives in NVS, so cycling the key doesn't reset it) =====
+// ===== Stored PIN length (0 = unknown, e.g. PIN set by older firmware) =====
+int pin_length(void)
+{
+    nvs_handle_t h;
+    uint8_t len = 0;
+
+    if (nvs_open(PIN_NS, NVS_READONLY, &h) == ESP_OK)
+    {
+        nvs_get_u8(h, "len", &len);
+        nvs_close(h);
+    }
+
+    return len;
+}
+
+// ===== Check PIN =====
+// A wrong PIN counts as a fail. A right one does NOT clear the count:
+// the caller clears it once login is complete (after the 2FA code, if it's on).
 bool pin_check(const char *pin)
 {
     uint8_t salt[SALT_LEN];
     uint8_t stored[HASH_LEN];
     uint8_t test[HASH_LEN];
     size_t len;
-    uint8_t fails = 0;
     uint8_t diff = 0;
     nvs_handle_t h;
 
-    if (nvs_open(PIN_NS, NVS_READWRITE, &h) != ESP_OK)
+    auth_wait_if_locked();
+
+    if (nvs_open(PIN_NS, NVS_READONLY, &h) != ESP_OK)
     {
         return false;
-    }
-
-    nvs_get_u8(h, "fails", &fails);
-
-    // Locked out: every attempt waits 30 s first
-    if (fails >= MAX_TRIES)
-    {
-        ui_status("Locked out - wait 30 s");
-        vTaskDelay(pdMS_TO_TICKS(30000));
     }
 
     len = SALT_LEN;
     nvs_get_blob(h, "salt", salt, &len);
     len = HASH_LEN;
     nvs_get_blob(h, "hash", stored, &len);
+    nvs_close(h);
 
     hash_pin(salt, pin, test);
 
@@ -102,18 +166,10 @@ bool pin_check(const char *pin)
         diff |= stored[i] ^ test[i];
     }
 
-    if (diff == 0)
+    if (diff != 0)
     {
-        fails = 0;
+        auth_add_fail();
     }
-    else if (fails < 255)
-    {
-        fails++;
-    }
-
-    nvs_set_u8(h, "fails", fails);
-    nvs_commit(h);
-    nvs_close(h);
 
     return diff == 0;
 }

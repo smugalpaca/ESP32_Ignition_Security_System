@@ -23,7 +23,9 @@
 #define TOUCH_SWAP_XY     1       // dragging left/right moves the wrong axis? toggle
 #define TOUCH_INVERT_X    1       // left/right reversed? toggle
 #define TOUCH_INVERT_Y    1       // up/down reversed? toggle
-#define TOUCH_LOG         1       // 1 = print every touch, set 0 once it's dialed in
+#define TOUCH_LOG         (!IN_CAR)   // print every touch on the bench only
+#define TOUCH_OFFSET_Y    -8
+
 
 static spi_device_handle_t tp_spi;
 
@@ -69,8 +71,8 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 
     uint16_t z1 = xpt_read(0xB0);
 
-    // Not pressed: report release at the last point
-    if (z1 < TOUCH_Z_MIN)
+    // Not pressed (or screen asleep): report release at the last point
+    if (z1 < TOUCH_Z_MIN || ui_asleep())
     {
         data->state = LV_INDEV_STATE_RELEASED;
         data->point = last;
@@ -96,6 +98,18 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 #if TOUCH_INVERT_Y
     sy = (LCD_H - 1) - sy;
 #endif
+
+    // Nudge to line up with your finger
+    sy += TOUCH_OFFSET_Y;
+
+    if (sy < 0)
+    {
+        sy = 0;
+    }
+    else if (sy > LCD_H - 1)
+    {
+        sy = LCD_H - 1;
+    }
 
 #if TOUCH_LOG
     ESP_LOGI("touch", "raw x=%d y=%d -> screen x=%d y=%d", (int)rx, (int)ry, (int)sx, (int)sy);
@@ -149,7 +163,7 @@ void display_init(void)
 
     esp_lcd_panel_reset(panel);
     esp_lcd_panel_init(panel);
-    esp_lcd_panel_invert_color(panel, true);    // looks like a photo negative? set false
+    esp_lcd_panel_invert_color(panel, false);    // looks like a photo negative? set false
     esp_lcd_panel_swap_xy(panel, true);         // landscape
     esp_lcd_panel_mirror(panel, false, false);  // upside down? set both true
     esp_lcd_panel_disp_on_off(panel, true);

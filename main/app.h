@@ -1,9 +1,19 @@
 #pragma once
 
 #include <stdbool.h>
+#include <time.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "lvgl.h"
+
+// ===== Bench or car =====
+// 0 = bench: no DS3231 (set the clock from the screen after every reset),
+//            tach input ignored (no jumper needed on GPIO 34), touch logging on
+// 1 = car:   DS3231 keeps the time, tach input on, touch logging off
+#define IN_CAR          0
+
+// Local time zone for showing/setting the clock (US Eastern with DST)
+#define LOCAL_TZ        "EST5EDT,M3.2.0,M11.1.0"
 
 // ===== Pin map =====
 
@@ -32,10 +42,15 @@
 #define START_BTN_GPIO  21   // start button to GND
 #define TACH_GPIO       34   // PC817 output, external 10k pull-up to 3.3 V
 
+// DS3231 clock (car only). SCL on GPIO 0 is safe: only the ESP32 drives it.
+#define RTC_SDA         15
+#define RTC_SCL         0
+
 // ===== Requests from the screen to the start-control task =====
 typedef enum
 {
     REQ_CHECK_PIN,
+    REQ_CHECK_CODE,
     REQ_SET_PIN,
     REQ_ARM,
     REQ_DISARM,
@@ -44,7 +59,7 @@ typedef enum
 typedef struct
 {
     req_type_t type;
-    char pin[17];
+    char pin[17];   // PIN or 6-digit code
 } ui_req_t;
 
 extern QueueHandle_t req_q;
@@ -59,11 +74,31 @@ lv_group_t *ano_init(void);
 void pin_set(const char *pin);
 bool pin_exists(void);
 bool pin_check(const char *pin);
+int pin_length(void);
+void auth_wait_if_locked(void);
+void auth_add_fail(void);
+void auth_clear_fails(void);
 
-// ui.c (ui_status / ui_pin_result are safe to call from any task)
+// clock.c
+void clock_init(void);
+bool clock_valid(void);
+void clock_set(time_t t);
+
+// totp.c
+bool totp_enabled(void);
+bool totp_check(const char *code);
+void totp_new_pending(void);
+const char *totp_pending_uri(void);
+bool totp_confirm_pending(const char *code);
+void totp_disable(void);
+
+// ui.c (ui_status / ui_pin_result / ui_code_result are safe to call from any task)
 void ui_init(lv_group_t *grp);
 void ui_status(const char *msg);
 void ui_pin_result(bool ok);
+void ui_code_result(bool ok);
+bool ui_asleep(void);
+void ui_wake(void);
 
 // start_ctrl.c
 void start_ctrl_init(void);

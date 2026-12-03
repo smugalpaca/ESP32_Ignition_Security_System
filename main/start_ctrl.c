@@ -19,6 +19,7 @@ static volatile int64_t tach_last_us;
 static volatile int64_t tach_period_us = INT64_MAX;
 
 // ===== Tach =====
+#if IN_CAR
 static void IRAM_ATTR tach_isr(void *arg)
 {
     int64_t now = esp_timer_get_time();
@@ -32,6 +33,7 @@ static void IRAM_ATTR tach_isr(void *arg)
     tach_period_us = now - tach_last_us;
     tach_last_us = now;
 }
+#endif
 
 static bool engine_running(void)
 {
@@ -79,6 +81,8 @@ void start_ctrl_init(void)
     };
     gpio_config(&btn);
 
+#if IN_CAR
+    // Tach: on the bench this stays off, so the engine always reads "not running"
     gpio_config_t tach = {
         .pin_bit_mask = 1ULL << TACH_GPIO,
         .mode = GPIO_MODE_INPUT,
@@ -89,6 +93,7 @@ void start_ctrl_init(void)
 
     gpio_install_isr_service(0);
     gpio_isr_handler_add(TACH_GPIO, tach_isr, NULL);
+#endif
 
     req_q = xQueueCreate(4, sizeof(ui_req_t));
 
@@ -113,8 +118,37 @@ void start_ctrl_task(void *arg)
             switch (req.type)
             {
                 case REQ_CHECK_PIN:
-                    ui_pin_result(pin_check(req.pin));
+                {
+                    bool ok = pin_check(req.pin);
+
+                    // With 2FA on, fails only clear once the code is right too
+                    if (ok && !totp_enabled())
+                    {
+                        auth_clear_fails();
+                    }
+
+                    ui_pin_result(ok);
                     break;
+                }
+
+                case REQ_CHECK_CODE:
+                {
+                    auth_wait_if_locked();
+
+                    bool ok = totp_check(req.pin);
+
+                    if (ok)
+                    {
+                        auth_clear_fails();
+                    }
+                    else
+                    {
+                        auth_add_fail();
+                    }
+
+                    ui_code_result(ok);
+                    break;
+                }
 
                 case REQ_SET_PIN:
                     pin_set(req.pin);

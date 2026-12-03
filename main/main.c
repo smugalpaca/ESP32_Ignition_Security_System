@@ -16,6 +16,7 @@ void app_main(void)
     ESP_ERROR_CHECK(err);
 
     // ===== Hardware =====
+    clock_init();                   // time zone + DS3231 (car only)
     start_ctrl_init();              // crank output driven low first
     display_init();
     lv_group_t *grp = ano_init();

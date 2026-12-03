@@ -10,6 +10,7 @@
 static pcnt_unit_handle_t pcnt;
 static int last_count;
 static lv_group_t *ano_grp;
+static bool wake_press;   // true until the press that woke the screen is let go
 
 // ===== LVGL read callback (LVGL polls this every ~30 ms) =====
 static void ano_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
@@ -35,9 +36,34 @@ static void ano_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
         last_count -= count;
     }
 
+    bool center = (gpio_get_level(ANO_CENTER) == 0);
+
+    // ===== Asleep: only a center press does anything (it wakes the screen) =====
+    if (ui_asleep())
+    {
+        if (center)
+        {
+            ui_wake();
+            wake_press = true;
+        }
+
+        steps = 0;
+    }
+
+    // Don't let the wake press also press a key
+    if (wake_press)
+    {
+        if (!center)
+        {
+            wake_press = false;
+        }
+
+        center = false;
+    }
+
     data->enc_diff = (int16_t)steps;
 
-    if (gpio_get_level(ANO_CENTER) == 0)
+    if (center)
     {
         data->state = LV_INDEV_STATE_PRESSED;
     }
@@ -51,6 +77,14 @@ static void ano_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 static void ano_keys_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 {
     static uint32_t last_key = LV_KEY_RIGHT;
+
+    // Arrows do nothing while the screen is asleep
+    if (ui_asleep())
+    {
+        data->key = last_key;
+        data->state = LV_INDEV_STATE_RELEASED;
+        return;
+    }
 
     data->state = LV_INDEV_STATE_PRESSED;
 

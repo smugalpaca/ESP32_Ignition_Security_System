@@ -5,6 +5,8 @@ idf_component_register(
         "ano.c"
         "pin_auth.c"
         "ui.c"
+        "clock.c"
+        "totp.c"
         "start_ctrl.c"
     INCLUDE_DIRS "."
 )
